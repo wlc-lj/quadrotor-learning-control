@@ -1,0 +1,296 @@
+# -*- coding: utf-8 -*-
+"""make_figures.py —— 生成全部汇报图表(真实数据驱动, 中文, 300dpi)"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+sys.stdout.reconfigure(encoding="utf-8", errors="replace") if hasattr(sys.stdout, "reconfigure") else None
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+
+from pid import make_pid_policy
+from ppo import PPOAgent
+from quadenv import QuadEnv
+from util import CKPT, MET, ROOT
+
+FIG = ROOT / "results" / "figures"
+FIG.mkdir(parents=True, exist_ok=True)
+
+plt.rcParams.update({
+    "font.sans-serif": ["Microsoft YaHei", "SimHei"],
+    "axes.unicode_minus": False,
+    "figure.dpi": 120,
+    "savefig.dpi": 300,
+    "axes.grid": True,
+    "grid.alpha": 0.3,
+    "font.size": 10.5,
+})
+C_PID, C_BC, C_PPO, C_DR = "#1f3b66", "#c00000", "#e08a1e", "#2e8b57"
+
+
+def load_agent(name, obs_dim=21):
+    p = CKPT / name
+    return PPOAgent(obs_dim, 4, hidden=128).load(p) if p.exists() else None
+
+
+def gpath(name):
+    return FIG / name
+
+
+# ---------------------------------------------------------------- 图1 架构示意
+def fig1():
+    fig, ax = plt.subplots(figsize=(11, 5.2))
+    ax.set_xlim(0, 11); ax.set_ylim(0, 5.2); ax.axis("off")
+
+    def box(x, y, w, h, txt, fc, tc="white", fs=10):
+        ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.08",
+                                    fc=fc, ec="none"))
+        ax.text(x + w / 2, y + h / 2, txt, ha="center", va="center",
+                color=tc, fontsize=fs, weight="bold")
+
+    def arr(x1, y1, x2, y2, txt=""):
+        ax.add_patch(FancyArrowPatch((x1, y1), (x2, y2), arrowstyle="-|>",
+                                     mutation_scale=16, lw=1.6, color="#555"))
+        if txt:
+            ax.text((x1 + x2) / 2, (y1 + y2) / 2 + 0.16, txt, ha="center",
+                    fontsize=9, color="#555")
+
+    ax.text(0.2, 4.85, "分层控制架构（与真实飞控 PX4/ArduPilot 一致）",
+            fontsize=13, weight="bold", color="#1f3b66")
+    box(0.3, 3.2, 2.6, 0.95, "外环制导律\n50 Hz（本项目学习对象）", C_PID, fs=9.5)
+    box(3.35, 3.2, 2.3, 0.95, "姿态解算\n期望姿态 φd,θd", "#3a5a86", fs=9.5)
+    box(6.1, 3.2, 2.2, 0.95, "姿态环\n期望角速率 ω_ref", "#54718d", fs=9.5)
+    box(8.75, 3.2, 2.0, 0.95, "角速率环\n力矩 τ", "#6b8ba8", fs=9.5)
+    box(8.75, 1.6, 2.0, 0.9, "混控分配\n4 电机推力", "#8aa6bf", fs=9.5)
+    box(6.1, 1.6, 2.2, 0.9, "六自由度\n刚体动力学", "#a8bfd4", tc="#1a2b3c", fs=9.5)
+    box(3.35, 1.6, 2.3, 0.9, "状态观测\n(21 维)", "#c5d3e8", tc="#1a2b3c", fs=9.5)
+
+    arr(2.9, 3.67, 3.35, 3.67, "")
+    arr(5.65, 3.67, 6.1, 3.67, "")
+    arr(8.3, 3.67, 8.75, 3.67, "")
+    arr(9.75, 3.2, 9.75, 2.5, "200 Hz")
+    arr(8.75, 2.05, 8.3, 2.05, "")
+    arr(6.1, 2.05, 5.65, 2.05, "")
+    arr(3.35, 2.05, 2.9, 2.05, "状态反馈")
+    ax.text(3.12, 4.52, "动作 = (总推力 T, 期望滚转角 φd, 期望俯仰角 θd, 期望偏航角速率)",
+            ha="center", fontsize=8.6, color="#666")
+
+    ax.text(0.3, 0.95, "外环被控对象 = 一阶姿态滞后(τ≈167ms) + 平动双积分  → 条件良好，适合学习",
+            fontsize=10, color=C_BC)
+    ax.text(0.3, 0.5, "内环 200Hz 与 PID 基线共用；两者只在“外环制导律”上不同，保证对比公平",
+            fontsize=10, color="#555")
+    fig.tight_layout()
+    fig.savefig(gpath("fig1_architecture.png"), bbox_inches="tight")
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 图2 任务轨迹
+def fig2():
+    fig, axes = plt.subplots(1, 3, figsize=(12.5, 4.1))
+    for ax, task, title in zip(axes, ["hover", "circle", "eight"],
+                               ["悬停 hover", "圆形 circle (R=0.8m, T=6s)",
+                                "8字 eight (Lissajous 2:1, T=10s)"]):
+        env = QuadEnv(task=task, seed=7)
+        tr = env.evaluate(make_pid_policy(env), episodes=1)["trajectories"][0]
+        ts = np.arange(len(tr)) * env.dt
+        ref = np.array([env.p_ref(t) for t in ts])
+        ax.plot(ref[:, 0], ref[:, 1], "--", color="#999", lw=1.6, label="参考轨迹")
+        ax.plot(tr[:, 0], tr[:, 1], color=C_PID, lw=1.9, label="PID 实际")
+        ax.scatter([tr[0, 0]], [tr[0, 1]], c="k", s=24, zorder=5)
+        ax.set_title(title, fontsize=11, weight="bold")
+        ax.set_xlabel("x (m)"); ax.set_ylabel("y (m)")
+        ax.axis("equal"); ax.legend(fontsize=8.5, loc="best")
+        if task == "hover":
+            ax.set_xlim(-0.35, 0.35); ax.set_ylim(-0.35, 0.35)
+    fig.suptitle("三类跟踪任务与经典 PID 的跟踪效果（俯视图）", fontsize=12.5, weight="bold")
+    fig.tight_layout()
+    fig.savefig(gpath("fig2_tasks.png"), bbox_inches="tight")
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 图3 数据特点
+def fig3():
+    ag = load_agent("bc_circle.pt")
+    if ag is None:
+        return
+    env = QuadEnv(task="circle", seed=3)
+    obs = []
+    for _ in range(6):
+        o = env.reset()
+        for _ in range(env.EP_LEN):
+            obs.append(o)
+            o, _, d, _ = env.step(ag.act(o, deterministic=True))
+            if d:
+                break
+    O = np.asarray(obs)
+    fig, axes = plt.subplots(1, 3, figsize=(12.5, 3.8))
+    axes[0].hist(np.linalg.norm(O[:, 0:2], axis=1) * 100, bins=45,
+                 color=C_PID, alpha=0.85)
+    axes[0].set_title("水平位置误差 ‖e_xy‖ (cm)", fontsize=10.5)
+    axes[1].hist(O[:, 5] * 100, bins=45, color=C_BC, alpha=0.85)
+    axes[1].set_title("垂直速度误差 e_vz (cm/s)", fontsize=10.5)
+    axes[2].hist(np.rad2deg(O[:, 6]), bins=45, color=C_DR, alpha=0.85)
+    axes[2].set_title("滚转角 φ (°)", fontsize=10.5)
+    for a in axes:
+        a.set_ylabel("样本数")
+    fig.suptitle("数据特点：圆形任务中观测量分布（各分量量级差异大，需在线标准化）",
+                 fontsize=12, weight="bold")
+    fig.tight_layout()
+    fig.savefig(gpath("fig3_data_dist.png"), bbox_inches="tight")
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 图4 主对比
+def fig4():
+    df = pd.read_csv(MET / "main_results.csv")
+    algos = ["PID", "BC", "PPO"]
+    colors = {"PID": C_PID, "BC": C_BC, "PPO": C_PPO}
+    tasks = ["hover", "circle", "eight"]
+    names = ["悬停", "圆形", "8字"]
+    fig, ax = plt.subplots(figsize=(9.2, 4.6))
+    w = 0.26
+    for i, algo in enumerate(algos):
+        vals, terms = [], []
+        for t in tasks:
+            row = df[(df.task == t) & (df.algo == algo)]
+            vals.append(float(row.pos_rmse.iloc[0]) if len(row) else np.nan)
+            terms.append(float(row.term_rate.iloc[0]) if len(row) else np.nan)
+        x = np.arange(len(tasks)) + (i - 1) * w
+        bars = ax.bar(x, vals, w, label=algo, color=colors[algo], alpha=0.9)
+        for b, v, tm in zip(bars, vals, terms):
+            if np.isnan(v):
+                continue
+            lab = f"{v:.3f}"
+            if tm > 0:
+                lab += f"\n坠机{int(tm*100)}%"
+            ax.text(b.get_x() + b.get_width() / 2, v * 1.12, lab,
+                    ha="center", fontsize=8.4,
+                    color=C_BC if tm > 0 else "#333")
+    ax.set_yscale("log")
+    ax.set_ylim(0.003, 3.2)
+    ax.set_xticks(np.arange(len(tasks))); ax.set_xticklabels(names)
+    ax.set_ylabel("位置 RMSE (m，对数坐标)")
+    ax.set_title("主对比：三类任务的位置跟踪精度（越低越好）",
+                 fontsize=12, weight="bold")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(gpath("fig4_main_comparison.png"), bbox_inches="tight")
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 图5 轨迹对比
+def fig5():
+    ag = load_agent("bc_circle.pt")
+    if ag is None:
+        return
+    fig, ax = plt.subplots(figsize=(6.4, 6.0))
+    env = QuadEnv(task="circle", seed=7)
+    tr_pid = env.evaluate(make_pid_policy(env), episodes=1)["trajectories"][0]
+    env2 = QuadEnv(task="circle", seed=7)
+    tr_bc = env2.evaluate(lambda o: ag.act(o, deterministic=True), 1)["trajectories"][0]
+    ts = np.arange(len(tr_pid)) * env.dt
+    ref = np.array([env.p_ref(t) for t in ts])
+    ax.plot(ref[:, 0], ref[:, 1], "--", color="#aaa", lw=2.2, label="参考轨迹")
+    ax.plot(tr_pid[:, 0], tr_pid[:, 1], color=C_PID, lw=1.8, label="串级 PID")
+    ax.plot(tr_bc[:, 0], tr_bc[:, 1], color=C_BC, lw=1.8, label="行为克隆 BC")
+    ax.axis("equal"); ax.legend()
+    ax.set_xlabel("x (m)"); ax.set_ylabel("y (m)")
+    ax.set_title("圆形任务轨迹对比（俯视图）", fontsize=12, weight="bold")
+    fig.tight_layout()
+    fig.savefig(gpath("fig5_trajectory.png"), bbox_inches="tight")
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 图6 鲁棒性
+def fig6():
+    df = pd.read_csv(MET / "robust_results.csv")
+    fig, axes = plt.subplots(1, 2, figsize=(14.5, 4.4))
+    im = None
+    for ax, task, title in zip(axes, ["hover", "circle"], ["悬停任务", "圆形任务"]):
+        pv = (df[df.task == task]
+              .pivot(index="scenario", columns="algo", values="pos_rmse"))
+        cols = [c for c in ["PID", "BC", "BC-DR"] if c in pv.columns]
+        pv = pv[cols]
+        im = ax.imshow(np.log10(pv.values + 1e-3), cmap="RdYlGn_r",
+                       aspect="auto", vmin=-2.5, vmax=0.2)
+        ax.set_xticks(range(len(cols))); ax.set_xticklabels(cols, fontsize=10)
+        ax.set_yticks(range(len(pv)))
+        ax.set_yticklabels(pv.index, fontsize=9.5)
+        for i in range(len(pv)):
+            for j in range(len(cols)):
+                v = pv.values[i, j]
+                ax.text(j, i, f"{v:.3f}", ha="center", va="center",
+                        fontsize=9, color="white" if v > 0.25 else "#222")
+        ax.set_title(f"{title}：8 种单因素扰动下的位置 RMSE (m)",
+                     fontsize=11, weight="bold")
+        ax.grid(False)
+    if im is not None:
+        fig.colorbar(im, ax=axes, fraction=0.025, pad=0.02,
+                     label="log10(RMSE)")
+    fig.suptitle("鲁棒性矩阵：经典控制器与学习型策略的分布外泛化",
+                 fontsize=12.5, weight="bold", y=1.02)
+    fig.subplots_adjust(wspace=0.42)
+    fig.savefig(gpath("fig6_robustness.png"), bbox_inches="tight")
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 图7 学习曲线
+def fig7():
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.0))
+    for ax, tag, title in zip(axes, ["sigma_hover", "sigma_circle"],
+                              ["悬停：BC 初始化后 PPO 稳定微调",
+                               "圆形：PPO 微调未能保持性能"]):
+        p = MET / f"train_{tag}.csv"
+        if not p.exists():
+            continue
+        d = pd.read_csv(p)
+        ax2 = ax.twinx()
+        ax.plot(d.steps / 1000, d.pos_err, color=C_BC, lw=2, label="位置误差")
+        ax2.plot(d.steps / 1000, d.ep_ret, color=C_PID, lw=1.6, ls="--",
+                 label="回合回报")
+        ax.set_xlabel("环境步数 (×1000)"); ax.set_ylabel("位置误差 (m)", color=C_BC)
+        ax2.set_ylabel("回合回报", color=C_PID)
+        ax.set_title(title, fontsize=10.5, weight="bold")
+        ax.tick_params(axis="y", colors=C_BC)
+        ax2.tick_params(axis="y", colors=C_PID)
+    fig.suptitle("PPO 微调过程（以行为克隆策略为初值）", fontsize=12, weight="bold")
+    fig.tight_layout()
+    fig.savefig(gpath("fig7_ppo_curves.png"), bbox_inches="tight")
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 图8 域随机化分布
+def fig8():
+    rng = np.random.default_rng(0)
+    fig, axes = plt.subplots(1, 3, figsize=(12.5, 3.5))
+    axes[0].hist(rng.uniform(0.8, 1.2, 20000), bins=40, color=C_PID, alpha=0.85)
+    axes[0].set_title("质量 m / m₀ ~ U[0.8, 1.2]", fontsize=10.5)
+    axes[1].hist(rng.uniform(0.75, 1.05, 20000), bins=40, color=C_BC, alpha=0.85)
+    axes[1].set_title("电机效率 k ~ U[0.75, 1.05]", fontsize=10.5)
+    axes[2].hist(rng.integers(0, 4, 20000), bins=[-0.5, 0.5, 1.5, 2.5, 3.5],
+                 color=C_DR, alpha=0.85, rwidth=0.7)
+    axes[2].set_xticks([0, 1, 2, 3])
+    axes[2].set_xticklabels(["0ms", "20ms", "40ms", "60ms"])
+    axes[2].set_title("控制延迟", fontsize=10.5)
+    for a in axes:
+        a.set_ylabel("样本数")
+    fig.suptitle("数据特点：域随机化的参数分布（训练时覆盖，评估时取固定值）",
+                 fontsize=12, weight="bold")
+    fig.tight_layout()
+    fig.savefig(gpath("fig8_dr_dist.png"), bbox_inches="tight")
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    for f in [fig1, fig2, fig3, fig4, fig5, fig6, fig7, fig8]:
+        try:
+            f()
+            print(f"  {f.__name__} 完成")
+        except Exception as e:
+            print(f"  {f.__name__} 失败: {type(e).__name__}: {e}")
+    print(f"\n图表目录: {FIG}")
