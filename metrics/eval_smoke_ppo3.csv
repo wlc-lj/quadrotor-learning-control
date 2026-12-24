@@ -1,0 +1,2 @@
+tag,algo,task,dr,seed,steps,pos_rmse,mean_err,term_rate,wall_s
+smoke_ppo3,ppo,hover,0,0,300000,0.0398,0.0391,0.0,291.8

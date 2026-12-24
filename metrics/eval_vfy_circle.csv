@@ -1,0 +1,2 @@
+tag,algo,task,dr,seed,steps,pos_rmse,mean_err,term_rate,wall_s
+vfy_circle,ppo,circle,0,0,100000,0.0806,0.0794,1.0,104.3

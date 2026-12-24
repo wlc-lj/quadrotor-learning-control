@@ -1,0 +1,2 @@
+tag,algo,task,dr,seed,steps,pos_rmse,mean_err,term_rate,wall_s
+ppo_eight_s0,ppo,eight,0,0,300000,0.1733,0.1682,1.0,364.4

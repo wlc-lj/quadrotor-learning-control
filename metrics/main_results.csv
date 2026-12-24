@@ -1,0 +1,10 @@
+task,algo,pos_rmse,term_rate
+hover,PID,0.0048,0.0
+hover,BC,0.0048,0.0
+hover,PPO,0.0642,0.0
+circle,PID,0.024,0.0
+circle,BC,0.0721,0.0
+circle,PPO,1.7775,1.0
+eight,PID,0.026,0.0
+eight,BC,0.0305,0.0
+eight,PPO,0.5459,1.0

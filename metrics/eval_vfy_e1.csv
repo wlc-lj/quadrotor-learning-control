@@ -1,0 +1,2 @@
+tag,algo,task,dr,seed,steps,pos_rmse,mean_err,term_rate,wall_s
+vfy_e1,ppo,eight,0,0,400000,0.1575,0.1549,1.0,777.1
